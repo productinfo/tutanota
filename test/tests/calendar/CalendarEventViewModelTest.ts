@@ -49,6 +49,10 @@ import {
 	makeUserController,
 } from "./CalendarTestUtils.js"
 import {RecipientType} from "../../../src/api/common/recipients/RecipientsModel.js";
+} from "./CalendarTestUtils"
+import {RecipientType} from "../../../src/api/common/recipients/Recipient.js"
+import {RecipientsModel} from "../../../src/api/main/RecipientsModel"
+import {instance, matchers, when} from "testdouble"
 
 const now = new Date(2020, 4, 25, 13, 40)
 const zone = getTimeZone()
@@ -72,6 +76,9 @@ o.spec("CalendarEventViewModel", function () {
 	let responseModel: SendMailModel
 	let showProgress = noOp
 
+
+	let recipientsModelMock: RecipientsModel
+
 	async function init({
 							userController = makeUserController(),
 							distributor = makeDistributor(),
@@ -93,6 +100,9 @@ o.spec("CalendarEventViewModel", function () {
 		existingEvent: CalendarEvent | null
 		mail?: Mail | null | undefined
 	}): Promise<CalendarEventViewModel> {
+		recipientsModelMock = instance(RecipientsModel)
+		when(recipientsModelMock.resolve(matchers.anything())).thenDo(({address, name, type}) => ({address, name: name ?? "", type}))
+
 		const loginController: LoginController = downcast({
 			getUserController: () => userController,
 			isInternalUserLoggedIn: () => true,
@@ -117,39 +127,43 @@ o.spec("CalendarEventViewModel", function () {
 		})
 		inviteModel = new SendMailModel(
 			mailFacadeMock,
+			entityClient,
 			loginController,
 			neverNull(mailModel),
 			contactModel,
 			eventController,
-			entityClient,
 			mailboxDetail,
+			recipientsModelMock,
 		)
 		updateModel = new SendMailModel(
 			mailFacadeMock,
+			entityClient,
 			loginController,
 			neverNull(mailModel),
 			contactModel,
 			eventController,
-			entityClient,
 			mailboxDetail,
+			recipientsModelMock,
 		)
 		cancelModel = new SendMailModel(
 			mailFacadeMock,
+			entityClient,
 			loginController,
 			neverNull(mailModel),
 			contactModel,
 			eventController,
-			entityClient,
 			mailboxDetail,
+			recipientsModelMock,
 		)
 		responseModel = new SendMailModel(
 			mailFacadeMock,
+			entityClient,
 			loginController,
 			neverNull(mailModel),
 			contactModel,
 			eventController,
-			entityClient,
 			mailboxDetail,
+			recipientsModelMock,
 		)
 
 		const sendFactory = (_, purpose) => {
