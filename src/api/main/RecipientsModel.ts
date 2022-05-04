@@ -58,6 +58,10 @@ class ResolvableRecipientImpl implements ResolvableRecipient {
 	private _name: string | null
 	private readonly _type: LazyLoaded<RecipientType>
 	private readonly _contact: LazyLoaded<Contact | null>
+
+	private _initialType: RecipientType = RecipientType.UNKNOWN
+	private _initialContact: Contact | null = null
+
 	private overrideContact: Contact | null = null
 
 	get name(): string {
@@ -65,11 +69,11 @@ class ResolvableRecipientImpl implements ResolvableRecipient {
 	}
 
 	get type(): RecipientType {
-		return this._type.getSync() ?? RecipientType.UNKNOWN
+		return this._type.getSync() ?? this._initialType
 	}
 
 	get contact(): Contact | null {
-		return this._contact.getSync()
+		return this._contact.getSync() ?? this._initialContact
 	}
 
 	constructor(
@@ -92,6 +96,20 @@ class ResolvableRecipientImpl implements ResolvableRecipient {
 				return contact
 			}
 		)
+
+		if (!(arg.contact instanceof Array)) {
+			this._initialContact = arg.contact ?? null
+		}
+
+		if (arg.type != null) {
+			this._initialType = arg.type
+		}
+
+		if (isTutanotaMailAddress(this.address)) {
+			this._initialType = RecipientType.INTERNAL
+		} else if (arg.type) {
+			this._initialType = arg.type
+		}
 
 		if (!resolveLazily) {
 			this._type.load()
@@ -134,17 +152,12 @@ class ResolvableRecipientImpl implements ResolvableRecipient {
 	 * Determine whether recipient is INTERNAL or EXTERNAL based on the existence of key data (external recipients don't have any)
 	 */
 	private async resolveType(type: RecipientType | None): Promise<RecipientType> {
-
-		if (isTutanotaMailAddress(this.address)) {
-			return RecipientType.INTERNAL
+		if (this._initialType == null || this._initialType === RecipientType.UNKNOWN) {
+			const keyData = await this.mailFacade.getRecipientKeyData(this.address)
+			return keyData == null ? RecipientType.EXTERNAL : RecipientType.INTERNAL
+		} else {
+			return this._initialType
 		}
-
-		if (type && type !== RecipientType.UNKNOWN) {
-			return type
-		}
-
-		const keyData = await this.mailFacade.getRecipientKeyData(this.address)
-		return keyData == null ? RecipientType.EXTERNAL : RecipientType.INTERNAL
 	}
 
 	/**
@@ -153,7 +166,6 @@ class ResolvableRecipientImpl implements ResolvableRecipient {
 	 * Otherwise, the contact will be searched for in the ContactModel
 	 */
 	private async resolveContact(contact: Contact | IdTuple | None): Promise<Contact | null> {
-
 		try {
 			if (this.overrideContact) {
 				return this.overrideContact

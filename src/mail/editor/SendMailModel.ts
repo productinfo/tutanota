@@ -10,7 +10,7 @@ import {
 } from "../../api/common/error/RestError"
 import {UserError} from "../../api/main/UserError"
 import {getPasswordStrengthForUser, isSecurePassword, PASSWORD_MIN_SECURE_VALUE} from "../../misc/PasswordUtils"
-import {cleanMatch, deduplicate, downcast, getFromMap, neverNull, noOp, ofClass, promiseMap, remove, typedValues} from "@tutao/tutanota-utils"
+import {cleanMatch, deduplicate, downcast, findAndRemove, getFromMap, neverNull, noOp, ofClass, promiseMap, remove, typedValues} from "@tutao/tutanota-utils"
 import {
 	checkAttachmentSize,
 	getDefaultSender,
@@ -491,7 +491,8 @@ export class SendMailModel {
 	}
 
 	removeRecipient(recipient: Recipient, type: RecipientField, notify: boolean = true): boolean {
-		const didRemove = remove(this.getRecipientList(type), recipient)
+		const recipients = this.recipients.get(type) ?? []
+		const didRemove = findAndRemove(recipients, r => r.address === recipient.address)
 		this.setMailChanged(didRemove)
 
 		if (didRemove && notify) {
@@ -881,29 +882,29 @@ export class SendMailModel {
 		}
 	}
 
-	private updateContacts(resolvedRecipients: Recipient[]): Promise<any> {
-		return Promise.all(
-			resolvedRecipients.map(r => {
-				const {address, contact} = r
-				if (!contact) return Promise.resolve()
-				const isExternalAndConfidential = r.type === RecipientType.EXTERNAL && this.isConfidential()
+	/**
+	 * If contacts have had their passwords changed, we update them before sending
+	 */
+	private async updateContacts(resolvedRecipients: Recipient[]): Promise<any> {
+		for (const {address, contact, type} of resolvedRecipients) {
+			if (contact == null) {
+				continue
+			}
 
-				if (!contact._id && (!this.user().props.noAutomaticContacts || isExternalAndConfidential)) {
-					if (isExternalAndConfidential) {
-						contact.presharedPassword = this.getPassword(r.address).trim()
-					}
+			const isExternalAndConfidential = type === RecipientType.EXTERNAL && this.isConfidential()
 
-					return this.contactModel.contactListId().then(listId => {
-						return this.entity.setup(listId, contact)
-					})
-				} else if (contact._id && isExternalAndConfidential && contact.presharedPassword !== this.getPassword(address).trim()) {
+			if (!contact._id && (!this.user().props.noAutomaticContacts || isExternalAndConfidential)) {
+				if (isExternalAndConfidential) {
 					contact.presharedPassword = this.getPassword(address).trim()
-					return this.entity.update(contact)
-				} else {
-					return Promise.resolve()
 				}
-			}),
-		)
+
+				const listId = await this.contactModel.contactListId()
+				await this.entity.setup(listId, contact)
+			} else if (contact._id && isExternalAndConfidential && contact.presharedPassword !== this.getPassword(address).trim()) {
+				contact.presharedPassword = this.getPassword(address).trim()
+				await this.entity.update(contact)
+			}
+		}
 	}
 
 	allRecipients(): Array<ResolvableRecipient> {
@@ -920,7 +921,7 @@ export class SendMailModel {
 					  }))
 	}
 
-	private handleEntityEvent(update: EntityUpdateData): Promise<void> {
+	handleEntityEvent(update: EntityUpdateData): Promise<void> {
 		const {operation, instanceId, instanceListId} = update
 		let contactId: IdTuple = [neverNull(instanceListId), instanceId]
 
