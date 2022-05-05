@@ -9,21 +9,14 @@ import {
 	ShareCapability,
 	TimeFormat,
 } from "../../api/common/TutanotaConstants"
-import {createCalendarEventAttendee} from "../../api/entities/tutanota/TypeRefs.js"
-import type {CalendarEvent} from "../../api/entities/tutanota/TypeRefs.js"
-import {createCalendarEvent} from "../../api/entities/tutanota/TypeRefs.js"
-import type {AlarmInfo} from "../../api/entities/sys/TypeRefs.js"
+import type {CalendarEvent, CalendarRepeatRule, Contact, EncryptedMailAddress, Mail} from "../../api/entities/tutanota/TypeRefs.js"
+import {createCalendarEvent, createCalendarEventAttendee, createEncryptedMailAddress} from "../../api/entities/tutanota/TypeRefs.js"
+import type {AlarmInfo, RepeatRule} from "../../api/entities/sys/TypeRefs.js"
 import {createAlarmInfo} from "../../api/entities/sys/TypeRefs.js"
 import type {MailboxDetail} from "../../mail/model/MailModel"
 import stream from "mithril/stream"
 import Stream from "mithril/stream"
-import {
-	copyMailAddress,
-	getDefaultSenderFromUser,
-	getEnabledMailAddressesWithUser,
-	getSenderNameForUser,
-	RecipientField
-} from "../../mail/model/MailUtils"
+import {copyMailAddress, getDefaultSenderFromUser, getEnabledMailAddressesWithUser, getSenderNameForUser, RecipientField} from "../../mail/model/MailUtils"
 import {
 	createRepeatRuleWithValues,
 	generateUid,
@@ -58,18 +51,13 @@ import {generateEventElementId, isAllDayEvent} from "../../api/common/utils/Comm
 import type {CalendarInfo} from "../model/CalendarModel"
 import {CalendarModel} from "../model/CalendarModel"
 import {DateTime} from "luxon"
-import type {EncryptedMailAddress} from "../../api/entities/tutanota/TypeRefs.js"
-import {createEncryptedMailAddress} from "../../api/entities/tutanota/TypeRefs.js"
 import {NotFoundError, PayloadTooLargeError, TooManyRequestsError} from "../../api/common/error/RestError"
 import type {CalendarUpdateDistributor} from "./CalendarUpdateDistributor"
 import {calendarUpdateDistributor} from "./CalendarUpdateDistributor"
 import type {IUserController} from "../../api/main/UserController"
 import {isExternal, RecipientInfo, RecipientInfoType} from "../../api/common/RecipientInfo"
-import type {Contact} from "../../api/entities/tutanota/TypeRefs.js"
 import type {SendMailModel} from "../../mail/editor/SendMailModel"
-import type {RepeatRule} from "../../api/entities/sys/TypeRefs.js"
 import {UserError} from "../../api/main/UserError"
-import type {Mail} from "../../api/entities/tutanota/TypeRefs.js"
 import {logins} from "../../api/main/LoginController"
 import {locator} from "../../api/main/MainLocator"
 import {EntityClient} from "../../api/common/EntityClient"
@@ -77,7 +65,6 @@ import {BusinessFeatureRequiredError} from "../../api/main/BusinessFeatureRequir
 import {hasCapabilityOnGroup} from "../../sharing/GroupUtils"
 import {Time} from "../../api/common/utils/Time"
 import {hasError} from "../../api/common/utils/ErrorCheckUtils"
-import type {CalendarRepeatRule} from "../../api/entities/tutanota/TypeRefs.js"
 
 const TIMESTAMP_ZERO_YEAR = 1970
 // whether to close dialog
@@ -723,7 +710,11 @@ export class CalendarEventViewModel {
 		if (event) {
 			// We must always be in attendees so we just check that there's more than one attendee
 			const awaitCancellation = this._eventType === EventType.OWN && event.attendees.length > 1 ? this._sendCancellation(event) : Promise.resolve()
-			return awaitCancellation.then(() => this._calendarModel.deleteEvent(event)).catch(ofClass(NotFoundError, noOp))
+			return awaitCancellation.then(() => {
+				if (event && event._id) {
+					this._calendarModel.deleteEvent(event)
+				}
+			}).catch(ofClass(NotFoundError, noOp))
 		} else {
 			return Promise.resolve()
 		}
@@ -774,7 +765,7 @@ export class CalendarEventViewModel {
 							  return this._sendNotificationAndSave(askInsecurePassword, askForUpdates, showProgress, newEvent, newAlarms)
 						  } else if (this._eventType === EventType.INVITE) {
 							  // We have been invited by another person (internal/ unsecure external)
-							  return this._respondToOrganizerAndSave(showProgress, assertNotNull(this.existingEvent), newEvent, newAlarms)
+							  return this.respondToOrganizerAndSaveChanges(showProgress, assertNotNull(this.existingEvent), newEvent, newAlarms)
 						  } else {
 							  // Either this is an event in a shared calendar. We cannot send anything because it's not our event.
 							  // Or no changes were made that require sending updates and we just save other changes.
@@ -913,7 +904,12 @@ export class CalendarEventViewModel {
 		}
 	}
 
-	_respondToOrganizerAndSave(
+
+	/**
+	 * Informs the organizer of an event about changes to the attendance status before saving/updating the event.
+	 * If the attendance status is set to decline the event is deleted from our calendar.
+	 */
+	private respondToOrganizerAndSaveChanges(
 		showProgress: ShowProgressCallback,
 		existingEvent: CalendarEvent,
 		newEvent: CalendarEvent,
@@ -942,7 +938,14 @@ export class CalendarEventViewModel {
 							  .then(() => sendResponseModel.dispose())
 		}
 
-		const p = sendPromise.then(() => this._saveEvent(newEvent, newAlarms))
+		const p = sendPromise.then(
+			() => {
+				if (selectedOwnAttendeeStatus === CalendarAttendeeStatus.DECLINED) {
+					this.deleteEvent()
+				} else {
+					this._saveEvent(newEvent, newAlarms)
+				}
+			})
 		showProgress(p)
 		return p.then(() => true)
 	}

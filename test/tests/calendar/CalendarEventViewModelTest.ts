@@ -5,11 +5,10 @@ import type {Guest} from "../../../src/calendar/date/CalendarEventViewModel.js"
 import {CalendarEventViewModel} from "../../../src/calendar/date/CalendarEventViewModel.js"
 import {lang} from "../../../src/misc/LanguageViewModel.js"
 import {assertThrows, unmockAttribute} from "@tutao/tutanota-test-utils"
-import {clone, delay, downcast, neverNull, noOp} from "@tutao/tutanota-utils"
+import {addMapEntry, clone, delay, downcast, neverNull, noOp} from "@tutao/tutanota-utils"
 import type {MailboxDetail} from "../../../src/mail/model/MailModel.js"
 import {MailModel} from "../../../src/mail/model/MailModel.js"
-import type {CalendarEvent} from "../../../src/api/entities/tutanota/TypeRefs.js"
-import {createCalendarEvent} from "../../../src/api/entities/tutanota/TypeRefs.js"
+import type {CalendarEvent, Mail} from "../../../src/api/entities/tutanota/TypeRefs.js"
 import {
 	AccountType,
 	AlarmInterval,
@@ -17,12 +16,19 @@ import {
 	CalendarAttendeeStatus,
 	ShareCapability,
 } from "../../../src/api/common/TutanotaConstants.js"
-import {createGroupMembership} from "../../../src/api/entities/sys/TypeRefs.js"
+import {
+	createCalendarEvent,
+	createCalendarEventAttendee,
+	createContact,
+	createContactMailAddress,
+	createEncryptedMailAddress,
+	createMail,
+	EncryptedMailAddress
+} from "../../../src/api/entities/tutanota/TypeRefs.js"
 import type {User} from "../../../src/api/entities/sys/TypeRefs.js"
-import {createCalendarEventAttendee} from "../../../src/api/entities/tutanota/TypeRefs.js"
+import {createGroupMembership, createPublicKeyReturn, createRepeatRule} from "../../../src/api/entities/sys/TypeRefs.js"
 import type {CalendarUpdateDistributor} from "../../../src/calendar/date/CalendarUpdateDistributor.js"
 import type {IUserController} from "../../../src/api/main/UserController.js"
-import {createEncryptedMailAddress, EncryptedMailAddress} from "../../../src/api/entities/tutanota/TypeRefs.js"
 import type {CalendarInfo} from "../../../src/calendar/model/CalendarModel.js"
 import {CalendarModel} from "../../../src/calendar/model/CalendarModel.js"
 import {getAllDayDateUTCFromZone, getTimeZone} from "../../../src/calendar/date/CalendarUtils.js"
@@ -32,12 +38,7 @@ import {SendMailModel} from "../../../src/mail/editor/SendMailModel.js"
 import type {LoginController} from "../../../src/api/main/LoginController.js"
 import type {ContactModel} from "../../../src/contacts/model/ContactModel.js"
 import {EventController} from "../../../src/api/main/EventController.js"
-import type {Mail} from "../../../src/api/entities/tutanota/TypeRefs.js"
-import {createMail} from "../../../src/api/entities/tutanota/TypeRefs.js"
-import {createContact} from "../../../src/api/entities/tutanota/TypeRefs.js"
 import {EntityClient} from "../../../src/api/common/EntityClient.js"
-import {createPublicKeyReturn} from "../../../src/api/entities/sys/TypeRefs.js"
-import {createContactMailAddress} from "../../../src/api/entities/tutanota/TypeRefs.js"
 import {BusinessFeatureRequiredError} from "../../../src/api/main/BusinessFeatureRequiredError.js"
 import {MailFacade} from "../../../src/api/worker/facades/MailFacade.js"
 import {EntityRestClientMock} from "../api/worker/rest/EntityRestClientMock.js"
@@ -53,7 +54,6 @@ import {
 	makeMailboxDetail,
 	makeUserController,
 } from "./CalendarTestUtils.js"
-import {createRepeatRule} from "../../../src/api/entities/sys/TypeRefs.js"
 
 const now = new Date(2020, 4, 25, 13, 40)
 const zone = getTimeZone()
@@ -2110,6 +2110,122 @@ o.spec("CalendarEventViewModel", function () {
 		o(attendees().length).equals(1)
 		o(viewModel.organizer!).deepEquals(aliasEncMailAddress)
 		o(attendees().find(guest => guest.address.address === alias)).notEquals(undefined)
+	})
+	o.spec("Events we have been invited to by another user", function () {
+		o("When we change our attendance status for a new event event (without id) to 'accept' the organizer is notified and the event is created", async function () {
+			const calendars = makeCalendars("own")
+			const distributor = makeDistributor()
+			const userController = makeUserController([], AccountType.PREMIUM)
+			const existingEvent = createCalendarEvent({
+				_ownerGroup: calendarGroupId,
+				startTime: new Date(2020, 5, 1),
+				endTime: new Date(2020, 5, 2),
+				organizer: wrapEncIntoMailAddress("someonelse@tutanota.com"),
+				attendees: [createCalendarEventAttendee({
+					status: CalendarAttendeeStatus.ADDED,
+					address: encMailAddress
+				})],
+			})
+			const calendarModel = makeCalendarModel()
+			const viewModel = await init({
+				calendars,
+				distributor,
+				userController,
+				existingEvent,
+				calendarModel
+			})
+			viewModel._guestStatuses(addMapEntry(viewModel._guestStatuses(), encMailAddress.address, CalendarAttendeeStatus.ACCEPTED))
+			await viewModel.saveAndSend({askForUpdates, askInsecurePassword, showProgress})
+			o(distributor.sendResponse.calls.length).equals(1)("organizer gets notified")
+			o(calendarModel.createEvent.calls.length).equals(1)("create event")
+		})
+		o("When we change our attendance status for a new event event (without id) to 'decline' the organizer is notified and no event is created", async function () {
+			const calendars = makeCalendars("own")
+			const distributor = makeDistributor()
+			const userController = makeUserController([], AccountType.PREMIUM)
+			const existingEvent = createCalendarEvent({
+				_ownerGroup: calendarGroupId,
+				startTime: new Date(2020, 5, 1),
+				endTime: new Date(2020, 5, 2),
+				organizer: wrapEncIntoMailAddress("someonelse@tutanota.com"),
+				attendees: [createCalendarEventAttendee({
+					status: CalendarAttendeeStatus.ACCEPTED,
+					address: encMailAddress
+				})],
+			})
+			const calendarModel = makeCalendarModel()
+			const viewModel = await init({
+				calendars,
+				distributor,
+				userController,
+				existingEvent,
+				calendarModel
+			})
+			viewModel._guestStatuses(addMapEntry(viewModel._guestStatuses(), encMailAddress.address, CalendarAttendeeStatus.DECLINED))
+			await viewModel.saveAndSend({askForUpdates, askInsecurePassword, showProgress})
+			o(distributor.sendResponse.calls.length).equals(1)("organizer gets notified")
+			o(calendarModel.createEvent.calls.length).equals(0)("create event")
+			//We also do not try to delete the event
+			o(calendarModel.deleteEvent.calls.length).equals(0)("deleted event")
+		})
+
+
+		o("When we change our attendance status of an existing event to 'decline' the organizer gets notified and the event gets removed from our calendar", async function () {
+			const calendars = makeCalendars("own")
+			const distributor = makeDistributor()
+			const userController = makeUserController([], AccountType.PREMIUM)
+			const existingEvent = createCalendarEvent({
+				_id: ["listId", "calendarId"],
+				_ownerGroup: calendarGroupId,
+				startTime: new Date(2020, 5, 1),
+				endTime: new Date(2020, 5, 2),
+				organizer: wrapEncIntoMailAddress("someonelse@tutanota.com"),
+				attendees: [createCalendarEventAttendee({
+					status: CalendarAttendeeStatus.ACCEPTED,
+					address: encMailAddress
+				})],
+			})
+			const calendarModel = makeCalendarModel()
+			const viewModel = await init({
+				calendars,
+				distributor,
+				userController,
+				existingEvent,
+				calendarModel
+			})
+			viewModel._guestStatuses(addMapEntry(viewModel._guestStatuses(), encMailAddress.address, CalendarAttendeeStatus.DECLINED))
+			await viewModel.saveAndSend({askForUpdates, askInsecurePassword, showProgress})
+			o(distributor.sendResponse.calls.length).equals(1)("organizer gets notified")
+			o(calendarModel.deleteEvent.calls.length).equals(1)("deleted event")
+		})
+		o("When we change our attendance status for an existing to 'accepted' the organizer gets notified and the event gets updated in our calendar", async function () {
+			const calendars = makeCalendars("own")
+			const distributor = makeDistributor()
+			const userController = makeUserController([], AccountType.PREMIUM)
+			const existingEvent = createCalendarEvent({
+				_id: ["listId", "calendarId"],
+				_ownerGroup: calendarGroupId,
+				startTime: new Date(2020, 5, 1),
+				endTime: new Date(2020, 5, 2),
+				organizer: wrapEncIntoMailAddress("someonelse@tutanota.com"),
+				attendees: [createCalendarEventAttendee({
+					status: CalendarAttendeeStatus.ADDED,
+					address: encMailAddress
+				})],
+			})
+			const calendarModel = makeCalendarModel()
+			const viewModel = await init({
+				calendars,
+				distributor,
+				userController,
+				existingEvent,
+				calendarModel
+			})
+			viewModel._guestStatuses(addMapEntry(viewModel._guestStatuses(), encMailAddress.address, CalendarAttendeeStatus.ACCEPTED))
+			await viewModel.saveAndSend({askForUpdates, askInsecurePassword, showProgress})
+			o(distributor.sendResponse.calls.length).equals(1)("organizer gets notified")
+			o(calendarModel.updateEvent.calls.length).equals(1)("update event")
+		})
 	})
 	o.spec("onStartDateSelected", function () {
 		o("date adjusted forward", async function () {
