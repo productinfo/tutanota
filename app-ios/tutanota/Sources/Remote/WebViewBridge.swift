@@ -138,13 +138,6 @@ class WebViewBridge : NSObject {
   }
 
   private func handleRequest(type: String, args: [Any]) async throws -> Encodable {
-    // FIXME: convert the rest of functions to async
-    func respond<T: Encodable>(_ result: Result<T, Error>) {
-      // For some reason Result is not covariant in its value so we manually erase it
-      let erasedResult: Result<Encodable, Error> = result.map { thing in thing }
-      completion(erasedResult)
-    }
-
       switch type {
       case "init":
         self.webviewInitialized = true
@@ -163,24 +156,24 @@ class WebViewBridge : NSObject {
         return "ios"
       case "rsaEncrypt":
         let publicKey = try! DictionaryDecoder().decode(PublicKey.self, from: args[0] as! NSDictionary)
-        self.crypto.rsaEncrypt(
+        return try await self.crypto.rsaEncrypt(
           publicKey: publicKey,
           base64Data: args[1] as! Base64,
-          base64Seed: args[2] as! Base64,
-          completion: respond
+          base64Seed: args[2] as! Base64
           )
       case "rsaDecrypt":
         let privateKey = try! DictionaryDecoder().decode(PrivateKey.self, from: args[0] as! NSDictionary)
-        self.crypto.rsaDecrypt(
+        return try await self.crypto.rsaDecrypt(
           privateKey: privateKey,
-          base64Data: args[1] as! Base64,
-          completion: respond
+          base64Data: args[1] as! Base64
         )
       case "reload":
         self.webviewInitialized = false
         await self.viewController.loadMainPage(params: args[0] as! [String : String])
+        // TODO: is this okay?
+        return NullReturn()
       case "generateRsaKey":
-        self.crypto.generateRsaKey(seed: args[0] as! Base64, completion: respond)
+        return try await self.crypto.generateRsaKey(seed: args[0] as! Base64)
       case "openFileChooser":
         let rectDict = args[0] as! [String : Int]
         let rect = CGRect(
@@ -199,9 +192,9 @@ class WebViewBridge : NSObject {
       case "getMimeType":
         return try await self.fileFacade.getMimeType(path: args[0] as! String)
       case "aesEncryptFile":
-        self.crypto.encryptFile(key: args[0] as! String, atPath: args[1] as! String, completion: respond)
+        return try await self.crypto.encryptFile(key: args[0] as! String, atPath: args[1] as! String)
       case "aesDecryptFile":
-        self.crypto.decryptFile(key: args[0] as! String, atPath: args[1] as! String, completion: respond)
+        return try await self.crypto.decryptFile(key: args[0] as! String, atPath: args[1] as! String)
       case "upload":
         return try await self.fileFacade.uploadFile(
           atPath: args[0] as! String,
@@ -236,21 +229,14 @@ class WebViewBridge : NSObject {
         try self.keychainManager.storeKey(keyData, withId: args[3] as! String)
         return NullReturn()
       case "findSuggestions":
-        self.contactsSource.search(
-          query: args[0] as! String,
-          completion: respond
-        )
+        return try await self.contactsSource.search(query: args[0] as! String)
       case "closePushNotifications":
         await MainActor.run {
           UIApplication.shared.applicationIconBadgeNumber = 0
         }
         return NullReturn()
       case "openLink":
-        await UIApplication.shared.open(
-          URL(string: args[0] as! String)!,
-          options: [:]) { success in
-            respond(.success(success))
-        }
+        return await self.openLink(args[0] as! String)
       case "saveDataFile":
         let fileDataB64 = args[1] as! Base64
         let fileData = Data(base64Encoded: fileDataB64)!
@@ -259,9 +245,8 @@ class WebViewBridge : NSObject {
         return try self.getLogfile()
       case "scheduleAlarms":
         let alarms = try! EncryptedAlarmNotification.arrayFrom(nsArray: args[0] as! NSArray)
-        self.alarmManager.processNewAlarms(alarms) { result in
-          respond(result.asNull())
-        }
+        try await self.alarmManager.processNewAlarms(alarms)
+        return NullReturn()
       case "getSelectedTheme":
         return self.themeManager.selectedThemeId
       case "setSelectedTheme":
@@ -278,29 +263,28 @@ class WebViewBridge : NSObject {
         return NullReturn()
       case "encryptUsingKeychain":
         let encryptionMode = CredentialEncryptionMode(rawValue: args[0] as! String)!
-        self.credentialsEncryption.encryptUsingKeychain(data: args[1] as! Base64, encryptionMode: encryptionMode, completion: respond)
+        return try await self.credentialsEncryption.encryptUsingKeychain(data: args[1] as! Base64, encryptionMode: encryptionMode)
       case "decryptUsingKeychain":
         let encryptionMode = CredentialEncryptionMode(rawValue: args[0] as! String)!
-        self.credentialsEncryption.decryptUsingKeychain(encryptedData: args[1] as! Base64, encryptionMode: encryptionMode, completion: respond)
+        return try await self.credentialsEncryption.decryptUsingKeychain(encryptedData: args[1] as! Base64, encryptionMode: encryptionMode)
       case "getSupportedEncryptionModes":
-        self.credentialsEncryption.getSupportedEncryptionModes(completion: respond)
+        return await self.credentialsEncryption.getSupportedEncryptionModes()
       case "joinFiles":
         let outFileName = args[0] as! String
         let filesToJoin = args[1] as! [String]
-        self.blobUtils.joinFiles(fileName: outFileName, filePathsToJoin: filesToJoin, completion: respond)
+        return try await self.blobUtils.joinFiles(fileName: outFileName, filePathsToJoin: filesToJoin)
       case "splitFile":
         let inFileName = args[0] as! String
         let maxBlobSize = args[1] as! Int
-        self.blobUtils.splitFile(fileUri: inFileName, maxBlobSize: maxBlobSize, completion: respond)
+        return try await self.blobUtils.splitFile(fileUri: inFileName, maxBlobSize: maxBlobSize)
       case "hashFile":
         let inFileUri = args[0] as! String
-        self.blobUtils.hashFile(fileUri: inFileUri, completion: respond)
+        return try await self.blobUtils.hashFile(fileUri: inFileUri)
       default:
         let message = "Unknown comand: \(type)"
         TUTSLog(message)
         let error = NSError(domain: "tutanota", code: 5, userInfo: ["message": message])
-
-        respond(Result<NullReturn, Error>.failure(error))
+        throw error
     }
   }
 
@@ -315,6 +299,18 @@ class WebViewBridge : NSObject {
     let bytes = stringContent.data(using: .utf8)!
     try bytes.write(to: fileUrl, options: .atomic)
     return fileUrl.path
+  }
+  
+  
+  @MainActor
+  private func openLink(_ link: String) async -> Bool {
+    return await withCheckedContinuation({ continuation in
+      UIApplication.shared.open(
+        URL(string: link)!,
+        options: [:]) { success in
+          continuation.resume(returning: success)
+      }
+    })
   }
 }
 
