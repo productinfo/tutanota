@@ -34,7 +34,6 @@ import {EventController} from "../../../src/api/main/EventController"
 import {EntityClient} from "../../../src/api/common/EntityClient"
 import {BusinessFeatureRequiredError} from "../../../src/api/main/BusinessFeatureRequiredError"
 import {MailFacade} from "../../../src/api/worker/facades/MailFacade"
-import {EntityRestClientMock} from "../../api/worker/EntityRestClientMock"
 import {Time} from "../../../src/api/common/utils/Time"
 import {
 	accountMailAddress,
@@ -46,13 +45,12 @@ import {
 	makeMailboxDetail,
 	makeUserController,
 } from "./CalendarTestUtils.js"
-import {RecipientType} from "../../../src/api/common/recipients/RecipientsModel.js";
-} from "./CalendarTestUtils"
 import {RecipientType} from "../../../src/api/common/recipients/Recipient.js"
 import {RecipientsModel, ResolvableRecipient} from "../../../src/api/main/RecipientsModel"
 import {instance, matchers, object, when} from "testdouble"
 import {ContactModel} from "../../../src/contacts/model/ContactModel"
 import {ResolvableRecipientMock} from "../mail/ResolvableRecipientMock.js"
+import { EntityRestClientMock } from "../api/worker/rest/EntityRestClientMock.js"
 
 const now = new Date(2020, 4, 25, 13, 40)
 const zone = getTimeZone()
@@ -131,8 +129,8 @@ o.spec("CalendarEventViewModel", function () {
 
 		recipientsModel = instance(RecipientsModel)
 
-		when(recipientsModel.resolve(matchers.anything())).thenDo(({address, name, contact, type, resolveLazily}) => {
-			return new ResolvableRecipientMock(
+		when(recipientsModel.resolve(matchers.anything())).thenDo(({address, name, contact, type, resolveLazily}) =>
+			new ResolvableRecipientMock(
 				address,
 				name ?? null,
 				contact ?? null,
@@ -141,8 +139,7 @@ o.spec("CalendarEventViewModel", function () {
 				existingContacts,
 				resolveLazily,
 				userController.user
-			)
-		})
+			))
 
 		inviteModel = new SendMailModel(
 			mailFacadeMock,

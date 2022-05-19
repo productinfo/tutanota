@@ -13,7 +13,7 @@ import {PermissionError} from "../../api/common/error/PermissionError"
 import {locator} from "../../api/main/MainLocator"
 import {logins} from "../../api/main/LoginController"
 import {ALLOWED_IMAGE_FORMATS, ConversationType, FeatureType, Keys, MailMethod} from "../../api/common/TutanotaConstants"
-import {ConnectionError} from "../../api/common/error/RestError"
+import {ConnectionError, TooManyRequestsError} from "../../api/common/error/RestError"
 import type {DialogHeaderBarAttrs} from "../../gui/base/DialogHeaderBar"
 import type {ButtonAttrs} from "../../gui/base/ButtonN"
 import {ButtonN, ButtonType} from "../../gui/base/ButtonN"
@@ -548,7 +548,19 @@ export class MailEditor implements Component<MailEditorAttrs> {
 			text: fieldText(),
 			onTextChanged: text => fieldText(text),
 			recipients: this.sendMailModel.getRecipientList(field),
-			onRecipientAdded: (address, name) => this.sendMailModel.addRecipient(field, {address, name}),
+			onRecipientAdded: async (address, name) => {
+				try {
+					await this.sendMailModel.addRecipient(field, {address, name})
+				} catch (e) {
+					if (isOfflineError(e)) {
+						// we are offline but we want to show the error dialog only when we click on send.
+					} else if (e instanceof TooManyRequestsError) {
+						await Dialog.message("tooManyAttempts_msg")
+					} else {
+						throw e
+					}
+				}
+			},
 			onRecipientRemoved: address => this.sendMailModel.removeRecipientByAddress(address, field),
 			getRecipientClickedDropdownAttrs: (address) => {
 				const recipient = this.sendMailModel.getRecipient(field, address)!

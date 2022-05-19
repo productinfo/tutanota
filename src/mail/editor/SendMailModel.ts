@@ -453,12 +453,21 @@ export class SendMailModel {
 		return Promise.all(this.replyTos.map(r => r.resolved()))
 	}
 
-	addRecipient(fieldType: RecipientField, {address, name, type, contact}: PartialRecipient, resolveLazily: boolean = false) {
+	/**
+	 * Add a new recipient, this method resolves when the recipient resolves
+	 * @param fieldType
+	 * @param address
+	 * @param name
+	 * @param type
+	 * @param contact
+	 * @param resolveLazily
+	 */
+	async addRecipient(fieldType: RecipientField, {address, name, type, contact}: PartialRecipient, resolveLazily: boolean = false): Promise<void> {
 
+		let recipient = this.getRecipientList(fieldType).find(recipient => recipient.address === address)
 		// Only add a recipient if it doesn't exist
-		if (!this.getRecipientList(fieldType).some(recipient => recipient.address === address)) {
-
-			const newRecipient = this.recipientsModel.resolve({
+		if (!recipient) {
+			recipient = this.recipientsModel.resolve({
 				address,
 				name,
 				type,
@@ -466,7 +475,7 @@ export class SendMailModel {
 				resolveLazily
 			})
 
-			newRecipient.resolved().then(({address, contact}) => {
+			recipient.resolved().then(({address, contact}) => {
 				if (!this.passwords.has(address) && contact != null) {
 					this.setPassword(address, contact.presharedPassword ?? "")
 				}
@@ -475,8 +484,10 @@ export class SendMailModel {
 
 			this.setMailChanged(true)
 
-			this.getRecipientList(fieldType).push(newRecipient)
+			this.getRecipientList(fieldType).push(recipient)
 		}
+
+		await recipient.resolved()
 	}
 
 	getRecipient(type: RecipientField, address: string): ResolvableRecipient | null {
